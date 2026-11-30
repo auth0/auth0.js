@@ -1,0 +1,104 @@
+name: RL Scan TEST (temporary, delete before merge)
+run-name: rl-scan-test
+
+# TEMPORARY. Delete this file before merging the PR.
+#
+# Exercises .github/workflows/rl.yml with the real org secrets and checks that the gate fails closed.
+# Both jobs only run for the PR branch below, so the file is inert if it is ever merged by mistake.
+#
+#   scan               the real reusable workflow, called the way npm-release.yml calls it.
+#   gate-fails-closed  the same rl-scan action and gate step as rl.yml, pointed at a file that doesn't exist.
+#                      rl.yml builds its own tarball (there is no artifact-path input to get wrong), so this job
+#                      reproduces its last two steps. Expected: the action reports scan-status=failed without
+#                      failing its step, the gate step fails, and the assert step turns that into a green job.
+#
+# If a job is red, check which step failed:
+#   - "Secret ... is required, but not provided"  the org secrets are not shared with this repo
+#   - "Configure AWS credentials"                 the PRODSEC_TOOLS_ARN trust policy does not accept this repo for
+#                                                 pull_request runs (OIDC sub: repo:auth0/auth0.js:pull_request)
+#   - "Install RL Wrapper"                        the ProdSec private index credentials are wrong
+#   - "Assert the gate failed closed"             read its message
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rl-scan-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    if: github.head_ref == 'security/add-malwarescan'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/rl.yml
+    with:
+      node-version: '24'   # same as release.yml
+    secrets:
+      RLSECURE_LICENSE: ${{ secrets.RLSECURE_LICENSE }}
+      RLSECURE_SITE_KEY: ${{ secrets.RLSECURE_SITE_KEY }}
+      SIGNAL_HANDLER_TOKEN: ${{ secrets.SIGNAL_HANDLER_TOKEN }}
+      SIGNAL_HANDLER_DOMAIN: ${{ secrets.SIGNAL_HANDLER_DOMAIN }}
+      PRODSEC_TOOLS_ARN: ${{ secrets.PRODSEC_TOOLS_ARN }}
+      PRODSEC_TOOLS_USER: ${{ secrets.PRODSEC_TOOLS_USER }}
+      PRODSEC_TOOLS_TOKEN: ${{ secrets.PRODSEC_TOOLS_TOKEN }}
+      PRODSEC_PYTHON_TOOLS_REPO: ${{ secrets.PRODSEC_PYTHON_TOOLS_REPO }}
+
+  gate-fails-closed:
+    if: github.head_ref == 'security/add-malwarescan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Run RL malware scan (artifact does not exist)
+        id: rl-scan-conclusion
+        uses: auth0/devsecops-tooling/.github/actions/rl-scan@e29f26478db18ff0bcbe4bc447a8fbd54fbeec9e
+        with:
+          artifact-name: auth0-js-gate-test
+          artifact-path: ${{ runner.temp }}/does-not-exist.tgz
+          version: 0.0.0-gate-test
+          RLSECURE_LICENSE:          ${{ secrets.RLSECURE_LICENSE }}
+          RLSECURE_SITE_KEY:         ${{ secrets.RLSECURE_SITE_KEY }}
+          SIGNAL_HANDLER_TOKEN:      ${{ secrets.SIGNAL_HANDLER_TOKEN }}
+          SIGNAL_HANDLER_DOMAIN:     ${{ secrets.SIGNAL_HANDLER_DOMAIN }}
+          PRODSEC_TOOLS_ARN:         ${{ secrets.PRODSEC_TOOLS_ARN }}
+          PRODSEC_TOOLS_USER:        ${{ secrets.PRODSEC_TOOLS_USER }}
+          PRODSEC_TOOLS_TOKEN:       ${{ secrets.PRODSEC_TOOLS_TOKEN }}
+          PRODSEC_PYTHON_TOOLS_REPO: ${{ secrets.PRODSEC_PYTHON_TOOLS_REPO }}
+
+      # Identical to the gate step in rl.yml, except for the id and continue-on-error, so the failure can be asserted below
+      - name: Gate on scan result
+        id: gate
+        if: always()
+        continue-on-error: true
+        env:
+          SCAN_STATUS: ${{ steps.rl-scan-conclusion.outputs.scan-status }}
+        run: |
+          if [ "$SCAN_STATUS" != "success" ]; then
+            echo "::error title=Malware::RL scan did not pass (status: ${SCAN_STATUS:-none})"
+            exit 1
+          fi
+
+      - name: Assert the gate failed closed
+        if: always()
+        env:
+          SCAN_OUTCOME: ${{ steps.rl-scan-conclusion.outcome }}
+          SCAN_STATUS: ${{ steps.rl-scan-conclusion.outputs.scan-status }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+        run: |
+          echo "rl-scan step outcome: ${SCAN_OUTCOME}; scan-status: ${SCAN_STATUS:-<empty>}; gate outcome: ${GATE_OUTCOME}"
+          if [ "$SCAN_OUTCOME" != "success" ] || [ "$SCAN_STATUS" != "failed" ]; then
+            echo "::error title=Test::The rl-scan action did not reach its missing-artifact check (outcome=${SCAN_OUTCOME}, scan-status=${SCAN_STATUS:-empty}). Look at the earlier steps (AWS credentials, private index)."
+            exit 1
+          fi
+          if [ "$GATE_OUTCOME" != "failure" ]; then
+            echo "::error title=Test::The gate step did not fail on scan-status=failed: the gate fails OPEN."
+            exit 1
+          fi
+          echo "OK: the action reported scan-status=failed without failing its step, and the gate failed the job."
