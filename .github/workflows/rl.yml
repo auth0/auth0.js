@@ -1,0 +1,118 @@
+name: RL Scan
+run-name: rl-scan
+
+# Reusable malware-scan workflow, called from npm-release.yml before anything is published.
+#
+# It builds the package the way the publish step does (npm ci, npm run build, with dependency
+# install scripts skipped), packs it with npm pack and scans the tarball with the ReversingLabs
+# rl-scan action. The tarball includes dist/, the same files `npm run publish:cdn` uploads to the CDN.
+#
+# The calling job must be a `needs:` dependency of the publish job so a failed scan blocks the release.
+#
+# Required org secrets (configured at org level in auth0/):
+#   RLSECURE_LICENSE            — ReversingLabs license key
+#   RLSECURE_SITE_KEY           — ReversingLabs site key
+#   SIGNAL_HANDLER_TOKEN        — scan-service telemetry auth
+#   SIGNAL_HANDLER_DOMAIN       — scan-service endpoint domain
+#   PRODSEC_TOOLS_ARN           — AWS role ARN for ProdSec tools
+#   PRODSEC_TOOLS_USER          — ProdSec Python tools repo user
+#   PRODSEC_TOOLS_TOKEN         — ProdSec Python tools repo token
+#   PRODSEC_PYTHON_TOOLS_REPO   — ProdSec Python tools repo URL
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node.js version used to build the package (should match the release job)
+        type: string
+        required: true
+    secrets:
+      RLSECURE_LICENSE:
+        required: true
+      RLSECURE_SITE_KEY:
+        required: true
+      SIGNAL_HANDLER_TOKEN:
+        required: true
+      SIGNAL_HANDLER_DOMAIN:
+        required: true
+      PRODSEC_TOOLS_ARN:
+        required: true
+      PRODSEC_TOOLS_USER:
+        required: true
+      PRODSEC_TOOLS_TOKEN:
+        required: true
+      PRODSEC_PYTHON_TOOLS_REPO:
+        required: true
+
+jobs:
+  # ── Malware scan via ReversingLabs composite action ─────────────────────────
+  rl-scan:
+    name: RL Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write   # required for AWS OIDC federation (PRODSEC_TOOLS_ARN)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ── Build the artifact ────────────────────────────────────────────────────
+      # No npm cache: this job runs on the release path.
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      # Dependency install scripts are skipped so third-party code doesn't run next to the scan
+      # credentials; the build doesn't need them.
+      - name: Install dependencies
+        run: npm ci --include=dev --ignore-scripts
+
+      - name: Build package
+        run: npm run build
+
+      # The destination only holds this one tarball, so it is found by listing rather than by
+      # parsing npm pack's stdout.
+      - name: Package artifact
+        id: package
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          ARTIFACTS="$RUNNER_TEMP/rl-artifacts"
+          mkdir -p "$ARTIFACTS"
+          npm pack --pack-destination "$ARTIFACTS" > /dev/null
+          {
+            echo "version=${VERSION}"
+            echo "tarball=$(ls "$ARTIFACTS"/*.tgz)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run RL malware scan
+        id: rl-scan-conclusion
+        uses: auth0/devsecops-tooling/.github/actions/rl-scan@e29f26478db18ff0bcbe4bc447a8fbd54fbeec9e
+        with:
+          # ── Artifact inputs ─────────────────────────────────────────────────
+          artifact-name: auth0-js
+          artifact-path: ${{ steps.package.outputs.tarball }}
+          version: ${{ steps.package.outputs.version }}
+          # ── Required secrets ────────────────────────────────────────────────
+          RLSECURE_LICENSE:          ${{ secrets.RLSECURE_LICENSE }}
+          RLSECURE_SITE_KEY:         ${{ secrets.RLSECURE_SITE_KEY }}
+          SIGNAL_HANDLER_TOKEN:      ${{ secrets.SIGNAL_HANDLER_TOKEN }}
+          SIGNAL_HANDLER_DOMAIN:     ${{ secrets.SIGNAL_HANDLER_DOMAIN }}
+          PRODSEC_TOOLS_ARN:         ${{ secrets.PRODSEC_TOOLS_ARN }}
+          PRODSEC_TOOLS_USER:        ${{ secrets.PRODSEC_TOOLS_USER }}
+          PRODSEC_TOOLS_TOKEN:       ${{ secrets.PRODSEC_TOOLS_TOKEN }}
+          PRODSEC_PYTHON_TOOLS_REPO: ${{ secrets.PRODSEC_PYTHON_TOOLS_REPO }}
+
+      # The action reports a missing artifact via its output without failing the step, so gate explicitly
+      - name: Gate on scan result
+        if: always()
+        env:
+          SCAN_STATUS: ${{ steps.rl-scan-conclusion.outputs.scan-status }}
+        run: |
+          if [ "$SCAN_STATUS" != "success" ]; then
+            echo "::error title=Malware::RL scan did not pass (status: ${SCAN_STATUS:-none})"
+            exit 1
+          fi
