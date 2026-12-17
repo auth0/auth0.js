@@ -8,6 +8,11 @@ updates:
       sdk-actions:
         patterns:
           - "auth0/sdk-actions*"
+      # CodeQL requires every step in a workflow to run the same version, so
+      # init / autobuild / analyze must be bumped together in one PR.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
