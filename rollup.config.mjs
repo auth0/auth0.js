@@ -112,9 +112,16 @@ const prodFiles = [
     output: [
       {
         name: 'auth0',
-        file: pkg.main,
+        file: `${OUTPUT_PATH}/auth0.min.js`,
         format: 'umd',
         sourcemap: true,
+        exports: 'named'
+      },
+      {
+        name: 'auth0',
+        file: pkg.main,
+        format: 'umd',
+        sourcemap: false,
         exports: 'named'
       },
       {
