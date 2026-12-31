@@ -154,6 +154,8 @@ Popup.prototype.callback = function(options) {
  * @param {Number} [options.maxAge] maximum elapsed time in seconds since the user was last actively authenticated by the authorization server. Sent as the `max_age` parameter and used to validate the id_token's `auth_time` claim on the authentication response. A value of 0 enforces that `auth_time` is present and within the leeway window (default 60 seconds). The snake_case `max_age` is accepted as well.
  * @param {String} [options.organization] the Id of an organization to log in to
  * @param {String} [options.invitation] the ID of an invitation to accept. This is available from the user invitation URL that is given when participating in a user invitation flow
+ * @param {String} [options.codeChallenge] PKCE code challenge to send to `/authorize`. The matching `code_verifier` must be sent by whoever exchanges the code, as this library does not do it. {@link https://datatracker.ietf.org/doc/html/rfc7636}
+ * @param {String} [options.codeChallengeMethod] method used to derive `codeChallenge` from the verifier, e.g. `S256`
  * @param {Boolean} [options.owp] determines if Auth0 should render the relay page or not and the caller is responsible of handling the response.
  * @param {authorizeCallback} cb
  * @see {@link https://auth0.com/docs/api/authentication#authorize-client}
@@ -181,7 +183,9 @@ Popup.prototype.authorize = function(options, cb) {
       '_intstate',
       'nonce',
       'organization',
-      'invitation'
+      'invitation',
+      'codeChallenge',
+      'codeChallengeMethod'
     ])
     .with(objectHelper.blacklist(options, ['popupHandler']));
 

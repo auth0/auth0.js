@@ -214,6 +214,39 @@ describe('auth0.WebAuth.popup', function() {
       });
     });
 
+    it('should pass the PKCE code challenge to buildAuthorizeUrl from the constructor', function (done) {
+      var auth0 = new WebAuth({
+        domain: 'me.auth0.com',
+        clientID: '...',
+        redirectUri: 'http://page.com/callback',
+        responseType: 'code',
+        _sendTelemetry: false,
+        codeChallenge: 'challenge',
+        codeChallengeMethod: 'S256'
+      });
+
+      sinon.stub(PopupHandler.prototype, 'load').callsFake(function (url) {
+        expect(url).to.be(
+          'https://me.auth0.com/authorize?client_id=...&response_type=code&redirect_uri=http%3A%2F%2Fpage.com%2Fcallback&code_challenge=challenge&code_challenge_method=S256&connection=the_connection&scope=openid%20profile%20email'
+        );
+
+        Storage.prototype.setItem.restore();
+        TransactionManager.prototype.process.restore();
+
+        done();
+      });
+
+      sinon.stub(Storage.prototype, 'setItem').callsFake(function() { });
+
+      sinon
+        .stub(TransactionManager.prototype, 'process')
+        .callsFake(function (options) {
+          return options;
+        });
+
+      auth0.popup.authorize({ connection: 'the_connection' });
+    });
+
     it('should open the popup a with the proper parameters', function (done) {
       sinon
         .stub(PopupHandler.prototype, 'load')
