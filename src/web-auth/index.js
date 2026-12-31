@@ -39,6 +39,8 @@ function defaultClock() {
  * @param {Number} [options.stateExpiration] number of minutes for the stored state to be kept. Defaults to 30 minutes.
  * @param {String} [options.organization] the id or name of an organization to log in to
  * @param {String} [options.invitation] the ID of an invitation to accept. This is available from the user invitation URL that is given when participating in a user invitation flow
+ * @param {String} [options.codeChallenge] PKCE code challenge to send to `/authorize`. The matching `code_verifier` must be sent by whoever exchanges the code, as this library does not do it. {@link https://datatracker.ietf.org/doc/html/rfc7636}
+ * @param {String} [options.codeChallengeMethod] method used to derive `codeChallenge` from the verifier, e.g. `S256`
  * @param {Array} [options.plugins]
  * @param {Boolean} [options.legacySameSiteCookie] set this to `false` to disable the legacy compatibility cookie that is created for older browsers that don't support the SameSite attribute (defaults to `true`)
  * @param {String} [options.cookieDomain]  The domain the cookie is accessible from. If not set, the cookie is scoped to the current domain, including the subdomain. To keep a user logged in across multiple subdomains set this to your top-level domain and prefixed with a `.` (eg: `.example.com`).
@@ -73,6 +75,16 @@ function WebAuth(options) {
         optional: true,
         type: 'string',
         message: 'audience is not valid'
+      },
+      codeChallenge: {
+        optional: true,
+        type: 'string',
+        message: 'codeChallenge is not valid'
+      },
+      codeChallengeMethod: {
+        optional: true,
+        type: 'string',
+        message: 'codeChallengeMethod is not valid'
       },
       popupOrigin: {
         optional: true,
@@ -809,6 +821,8 @@ WebAuth.prototype.signup = function (options, cb) {
  * @param {Number} [options.maxAge] maximum elapsed time in seconds since the user was last actively authenticated by the authorization server. Sent as the `max_age` parameter and used to validate the id_token's `auth_time` claim on the authentication response. A value of 0 enforces that `auth_time` is present and within the leeway window (default 60 seconds). Because only the leeway window is allowed, a slow login (for example a slow consent screen) or a client clock that runs more than `leeway` seconds ahead can reject a valid login; raise `leeway` (maximum 300) if needed. The snake_case `max_age` is accepted as well.
  * @param {String} [options.organization] the id or name of an organization to log in to
  * @param {String} [options.invitation] the ID of an invitation to accept. This is available from the user invitation URL that is given when participating in a user invitation flow
+ * @param {String} [options.codeChallenge] PKCE code challenge to send to `/authorize`. The matching `code_verifier` must be sent by whoever exchanges the code, as this library does not do it. {@link https://datatracker.ietf.org/doc/html/rfc7636}
+ * @param {String} [options.codeChallengeMethod] method used to derive `codeChallenge` from the verifier, e.g. `S256`
  * @param {Object} [options.appState] any values that you want back on the authentication response
  * @see {@link https://auth0.com/docs/api/authentication#authorize-client}
  * @memberof WebAuth.prototype
@@ -827,7 +841,9 @@ WebAuth.prototype.authorize = function (options) {
       '_intstate',
       'nonce',
       'organization',
-      'invitation'
+      'invitation',
+      'codeChallenge',
+      'codeChallengeMethod'
     ])
     .with(options);
 
@@ -925,7 +941,9 @@ WebAuth.prototype.login = function (options, cb) {
       'nonce',
       'onRedirecting',
       'organization',
-      'invitation'
+      'invitation',
+      'codeChallenge',
+      'codeChallengeMethod'
     ])
     .with(options);
 

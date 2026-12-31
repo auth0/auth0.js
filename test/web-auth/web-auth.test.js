@@ -2350,6 +2350,89 @@ describe('auth0.WebAuth', function () {
       expect(args.organization).to.eql('org_123');
       expect(args.invitation).to.eql('inv_123');
     });
+    context('PKCE code challenge', function () {
+      var challenge = {
+        codeChallenge: 'constructor-challenge',
+        codeChallengeMethod: 'S256'
+      };
+
+      function newWebAuth(options) {
+        var webAuth = new WebAuth(
+          Object.assign(
+            {
+              domain: 'me.auth0.com',
+              redirectUri: 'http://page.com/callback',
+              clientID: '...',
+              responseType: 'code',
+              _sendTelemetry: false
+            },
+            options
+          )
+        );
+        sinon.spy(webAuth.client, 'buildAuthorizeUrl');
+        return webAuth;
+      }
+
+      function authorizeQuery(webAuth) {
+        return new URL(webAuth.client.buildAuthorizeUrl.lastCall.returnValue)
+          .searchParams;
+      }
+
+      it('should be sent when given in the constructor', function () {
+        var webAuth = newWebAuth(challenge);
+        webAuth.authorize();
+
+        var query = authorizeQuery(webAuth);
+        expect(query.get('code_challenge')).to.be('constructor-challenge');
+        expect(query.get('code_challenge_method')).to.be('S256');
+      });
+
+      it('should be sent by login when given in the constructor', function () {
+        var webAuth = newWebAuth(challenge);
+        sinon.stub(webAuth.crossOriginAuthentication.request, 'post').returns({
+          withCredentials: function () {
+            return this;
+          },
+          send: function () {
+            return this;
+          },
+          end: function (cb) {
+            cb(null, {
+              body: { login_ticket: 'a_login_ticket', co_verifier: 'co_verifier', co_id: 'co_id' }
+            });
+          }
+        });
+        webAuth.login({ username: 'me@example.com', password: '123456' });
+
+        var query = authorizeQuery(webAuth);
+        expect(query.get('login_ticket')).to.be('a_login_ticket');
+        expect(query.get('code_challenge')).to.be('constructor-challenge');
+        expect(query.get('code_challenge_method')).to.be('S256');
+      });
+
+      it('should be overridden by the authorize options', function () {
+        var webAuth = newWebAuth(challenge);
+
+        webAuth.authorize({ codeChallenge: 'call-challenge' });
+        expect(authorizeQuery(webAuth).getAll('code_challenge')).to.eql([
+          'call-challenge'
+        ]);
+
+        webAuth.authorize({ code_challenge: 'snake-case-challenge' });
+        expect(authorizeQuery(webAuth).getAll('code_challenge')).to.eql([
+          'snake-case-challenge'
+        ]);
+      });
+
+      it('should not be sent when not given', function () {
+        var webAuth = newWebAuth();
+        webAuth.authorize();
+
+        var query = authorizeQuery(webAuth);
+        expect(query.has('code_challenge')).to.be(false);
+        expect(query.has('code_challenge_method')).to.be(false);
+      });
+    });
     it('does not pass a constructor maxAge to buildAuthorizeUrl (constructor maxAge is validated client-side only)', function () {
       var webAuth = new WebAuth({
         domain: 'me.auth0.com',
